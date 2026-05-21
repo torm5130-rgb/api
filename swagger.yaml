@@ -1,0 +1,506 @@
+openapi: 3.0.3
+info:
+  title: API услуг "Аварец"
+  description: REST API для платформы заказа услуг (корзина, заказы, администрирование)
+  version: 1.0.0
+servers:
+  - url: http://api.avar/api.php
+    description: Локальный сервер Open Server
+
+paths:
+  # -------------------- КАТЕГОРИИ --------------------
+  /categories:
+    get:
+      summary: Получить список всех категорий услуг
+      responses:
+        '200':
+          description: Успешный возврат массива категорий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+
+  # -------------------- УСЛУГИ --------------------
+  /services:
+    get:
+      summary: Получить список услуг (с фильтром по категории)
+      parameters:
+        - name: category_id
+          in: query
+          required: false
+          description: ID категории (если не указан – все услуги)
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Массив услуг
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Service'
+  /services/{id}:
+    get:
+      summary: Получить одну услугу по ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Данные услуги
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '404':
+          description: Услуга не найдена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # -------------------- КОРЗИНА (требуется авторизация) --------------------
+  /cart:
+    get:
+      summary: Получить текущую корзину пользователя
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Объект корзины с товарами и итоговой суммой
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CartResponse'
+        '401':
+          description: Не авторизован
+    post:
+      summary: Действия с корзиной (добавить, обновить количество, оформить заказ)
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [add, update, checkout]
+                service_id:
+                  type: integer
+                  description: ID услуги (для action=add)
+                cart_id:
+                  type: integer
+                  description: ID записи в корзине (для action=update)
+                quantity:
+                  type: integer
+                  description: Новое количество (для action=update)
+      responses:
+        '200':
+          description: Результат операции (обычно success + сообщение)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+        '400':
+          description: Неверное действие или пустая корзина при checkout
+        '401':
+          description: Не авторизован
+    delete:
+      summary: Удалить позицию из корзины
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: cart_id (ID записи в корзине)
+      responses:
+        '200':
+          description: Позиция удалена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+        '401':
+          description: Не авторизован
+
+  # -------------------- ЗАКАЗЫ ПОЛЬЗОВАТЕЛЯ --------------------
+  /orders:
+    get:
+      summary: Получить список заказов текущего пользователя
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Массив заказов (без деталей)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrderBrief'
+        '401':
+          description: Не авторизован
+  /orders/{id}:
+    get:
+      summary: Получить заказ с его позициями
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Полный заказ (включая поле items)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderFull'
+        '404':
+          description: Заказ не найден или не принадлежит пользователю
+        '401':
+          description: Не авторизован
+
+  # -------------------- АДМИН-ПАНЕЛЬ --------------------
+  /admin/orders:
+    get:
+      summary: [ADMIN] Получить все заказы всех пользователей
+      security:
+          - cookieAuth: []
+      responses:
+        '200':
+          description: Массив заказов с именем пользователя
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrderWithUser'
+        '403':
+          description: Доступ запрещён (только admin)
+
+  /admin/service:
+    post:
+      summary: [ADMIN] Добавить / редактировать / удалить услугу
+      security:
+          - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/AddServiceRequest'
+                - $ref: '#/components/schemas/EditServiceRequest'
+                - $ref: '#/components/schemas/DeleteServiceRequest'
+      responses:
+        '200':
+          description: Услуга добавлена/изменена/удалена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+        '403':
+          description: Недостаточно прав
+        '400':
+          description: Неверные данные
+
+  /admin/order-status:
+    put:
+      summary: [ADMIN] Обновить статус заказа
+      security:
+          - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - order_id
+                - status
+              properties:
+                order_id:
+                  type: integer
+                status:
+                  type: string
+                  enum: [new, processing, completed, cancelled]
+      responses:
+        '200':
+          description: Статус обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+        '403':
+          description: Недостаточно прав
+        '404':
+          description: Заказ не найден
+
+  # -------------------- АУТЕНТИФИКАЦИЯ --------------------
+  /auth/login:
+    post:
+      summary: Вход пользователя (логин или email + пароль)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - login
+                - password
+              properties:
+                login:
+                  type: string
+                  description: Логин или email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Успешный вход, устанавливается сессия
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      username:
+                        type: string
+        '401':
+          description: Неверные учётные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      summary: Выход (уничтожение сессии)
+      responses:
+        '200':
+          description: Сессия завершена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StandardResponse'
+
+  /auth/me:
+    post:
+      summary: Получить информацию о текущем авторизованном пользователе
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Данные пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: PHPSESSID
+      description: Сессионная cookie (устанавливается после /auth/login)
+
+  schemas:
+    Category:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        sort_order:
+          type: integer
+
+    Service:
+      type: object
+      properties:
+        id:
+          type: integer
+        category_id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+          format: float
+        is_active:
+          type: boolean
+
+    CartItem:
+      type: object
+      properties:
+        cart_id:
+          type: integer
+        service_id:
+          type: integer
+        name:
+          type: string
+        price:
+          type: number
+        quantity:
+          type: integer
+        total:
+          type: number
+
+    CartResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CartItem'
+        total:
+          type: number
+
+    OrderBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        total_price:
+          type: number
+        status:
+          type: string
+          enum: [new, processing, completed, cancelled]
+
+    OrderFull:
+      allOf:
+        - $ref: '#/components/schemas/OrderBrief'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  order_id:
+                    type: integer
+                  service_id:
+                    type: integer
+                  service_name:
+                    type: string
+                  price:
+                    type: number
+                  quantity:
+                    type: integer
+
+    OrderWithUser:
+      allOf:
+        - $ref: '#/components/schemas/OrderBrief'
+        - type: object
+          properties:
+            username:
+              type: string
+
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+
+    StandardResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        order_id:
+          type: integer
+          description: Возвращается при checkout
+        id:
+          type: integer
+          description: Возвращается при добавлении услуги
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: boolean
+        message:
+          type: string
+
+    AddServiceRequest:
+      type: object
+      required:
+        - name
+        - price
+        - category_id
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+        category_id:
+          type: integer
+
+    EditServiceRequest:
+      type: object
+      required:
+        - edit_id
+        - name
+        - price
+        - category_id
+      properties:
+        edit_id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+        category_id:
+          type: integer
+
+    DeleteServiceRequest:
+      type: object
+      required:
+        - delete_id
+      properties:
+        delete_id:
+          type: integer
